@@ -99,6 +99,7 @@ export const healthcareService = {
       category?: string;
       document_date?: string;
       verify: boolean;
+      extraction_method?: string;
     }
   ): Promise<MedicalDocument> {
     if (useMock(mode)) {
@@ -120,6 +121,14 @@ export const healthcareService = {
     }
     const { data } = await apiClient.post<MedicalDocument>(`/api/documents/${id}/reprocess`);
     return data;
+  },
+
+  async fetchDocumentBlob(mode: AuthMode | null, id: string): Promise<Blob | null> {
+    if (useMock(mode)) {
+      return null;
+    }
+    const resp = await apiClient.get(`/api/documents/${id}/download`, { responseType: "blob" });
+    return resp.data as Blob;
   },
 
   async deleteDocument(mode: AuthMode | null, id: string): Promise<void> {

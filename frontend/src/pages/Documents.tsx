@@ -18,6 +18,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { healthcareService } from "../services/healthcare";
 import { MedicalDocument } from "../types";
+import { extractTextWithBrowserOcr } from "../utils/browserOcr";
 
 const DEFAULT_CATEGORIES = [
   "Blood Test",
@@ -57,6 +58,9 @@ export const Documents: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<MedicalDocument | null>(null);
   const [savingReview, setSavingReview] = useState(false);
+  const [ocrRunning, setOcrRunning] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const uploadedFilesRef = useRef<Map<string, File>>(new Map());
 
   const loadDocuments = useCallback(async () => {
     setLoading(true);
@@ -85,6 +89,48 @@ export const Documents: React.FC = () => {
     loadDocuments();
   }, [loadDocuments]);
 
+  const runClientOcrFallback = useCallback(
+    async (doc: MedicalDocument, sourceBlob: File | Blob) => {
+      setOcrRunning(true);
+      setOcrProgress(0);
+      try {
+        const ocrText = await extractTextWithBrowserOcr(sourceBlob, setOcrProgress);
+        if (!ocrText.trim()) {
+          showToast(
+            "Browser OCR completed, but no readable text was detected. You can enter or edit the text manually.",
+            "info"
+          );
+          return;
+        }
+        setEditableText(ocrText);
+        const saved = await healthcareService.verifyDocument(authMode, doc.id, {
+          extracted_text: ocrText,
+          category: doc.category,
+          document_date: doc.document_date,
+          verify: false,
+          extraction_method: "browser-tesseract-ocr",
+        });
+        setSelectedDoc(saved);
+        setDocuments((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
+        showToast(
+          "Extracted text automatically via browser OCR. Review and click Verify Document.",
+          "success"
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `Browser OCR failed: ${err.message}`
+            : "Browser OCR could not process this image.",
+          "error"
+        );
+      } finally {
+        setOcrRunning(false);
+        setOcrProgress(0);
+      }
+    },
+    [authMode, showToast]
+  );
+
   const handleFileUpload = async (file: File) => {
     setUploadError("");
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -111,7 +157,8 @@ export const Documents: React.FC = () => {
         uploadDate,
         setUploadProgress
       );
-      showToast(`Uploaded '${uploaded.document_name}'. Please review and verify extracted text.`, "success");
+      uploadedFilesRef.current.set(uploaded.id, file);
+      showToast(`Uploaded '${uploaded.document_name}'.`, "success");
       await loadDocuments();
       await refreshUnreadCount();
       const detail = await healthcareService.getDocument(authMode, uploaded.id);
@@ -119,6 +166,13 @@ export const Documents: React.FC = () => {
       setEditableText(detail.extracted_text || "");
       setEditCategory(detail.category);
       setEditDate(detail.document_date || "");
+
+      const needsBrowserOcr =
+        (detail.file_type === "PNG" || detail.file_type === "JPEG") &&
+        (!detail.extracted_text?.trim() || detail.extraction_method?.includes("ocr-unavailable"));
+      if (needsBrowserOcr) {
+        await runClientOcrFallback(detail, file);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Document upload failed.";
       setUploadError(msg);
@@ -173,21 +227,43 @@ export const Documents: React.FC = () => {
   const handleReprocessOcr = async () => {
     if (!selectedDoc) return;
     setSavingReview(true);
+    let currentDoc = selectedDoc;
     try {
       const updated = await healthcareService.reprocessDocument(authMode, selectedDoc.id);
+      currentDoc = updated;
       setSelectedDoc(updated);
-      setEditableText(updated.extracted_text || "");
       setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
-      if (updated.extracted_text) {
+      if (updated.extracted_text?.trim()) {
+        setEditableText(updated.extracted_text);
         showToast(`Extracted text using ${updated.extraction_method}.`, "success");
-      } else {
-        showToast(updated.error_message || "No text could be extracted.", "info");
+        return;
       }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "OCR re-extraction failed.", "error");
+    } catch {
+      // Server file may not be present after a serverless cold start; fall back to local blob if available
     } finally {
       setSavingReview(false);
     }
+
+    if (currentDoc.file_type === "PNG" || currentDoc.file_type === "JPEG") {
+      try {
+        const cachedFile = uploadedFilesRef.current.get(currentDoc.id);
+        const sourceBlob =
+          cachedFile ?? (await healthcareService.fetchDocumentBlob(authMode, currentDoc.id));
+        if (sourceBlob) {
+          await runClientOcrFallback(currentDoc, sourceBlob);
+          return;
+        }
+      } catch {
+        // Fall through to informative message
+      }
+      showToast(
+        "Could not retrieve image bytes for OCR. Please re-upload the image or enter text manually.",
+        "info"
+      );
+      return;
+    }
+
+    showToast(currentDoc.error_message || "No text could be extracted.", "info");
   };
 
   const handleDelete = async () => {
@@ -512,7 +588,16 @@ export const Documents: React.FC = () => {
               </div>
             </div>
 
-            {selectedDoc.error_message && (
+            {ocrRunning && (
+              <div className="alert alert-info" style={{ marginBottom: 12 }}>
+                <RefreshCw size={16} className="spin" />
+                <span>
+                  Running browser OCR (Tesseract.js)... {ocrProgress > 0 ? `${ocrProgress}%` : ""}
+                </span>
+              </div>
+            )}
+
+            {selectedDoc.error_message && !ocrRunning && (
               <div className="alert alert-warning" style={{ marginBottom: 12 }}>
                 <AlertCircle size={16} />
                 <span>{selectedDoc.error_message}</span>
@@ -563,15 +648,15 @@ export const Documents: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={savingReview}
+                disabled={savingReview || ocrRunning}
                 onClick={handleReprocessOcr}
               >
-                <RefreshCw size={16} /> Re-run OCR
+                <RefreshCw size={16} /> {ocrRunning ? `Running OCR (${ocrProgress}%)` : "Re-run OCR"}
               </button>
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={savingReview}
+                disabled={savingReview || ocrRunning}
                 onClick={() => handleSaveReview(false)}
               >
                 <Save size={16} /> Save Corrections
@@ -579,7 +664,7 @@ export const Documents: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={savingReview}
+                disabled={savingReview || ocrRunning}
                 onClick={() => handleSaveReview(true)}
               >
                 <CheckCircle2 size={16} /> Verify Document

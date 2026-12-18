@@ -184,6 +184,8 @@ def verify_or_update_document(
         doc.category = payload.category.strip()
     if payload.document_date is not None:
         doc.document_date = payload.document_date.strip()
+    if payload.extraction_method:
+        doc.extraction_method = payload.extraction_method.strip()
 
     # Rebuild chunks from the reviewed text; only mark is_verified=True when payload.verify is True
     db.query(DocumentTextChunk).filter(
@@ -215,6 +217,7 @@ def verify_or_update_document(
         doc.verification_status = "Unverified"
         doc.processing_status = "Needs Review"
         doc.verified_at = None
+        doc.error_message = ""
         action = "DOCUMENT_TEXT_SAVED"
         summary = f"Saved corrections for '{doc.document_name}' (pending verification)"
 

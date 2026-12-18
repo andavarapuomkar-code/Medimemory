@@ -1088,3 +1088,13 @@ textarea {
     color: var(--medical-blue);
   }
 }
+
+@keyframes medimemory-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: medimemory-spin 1s linear infinite;
+}

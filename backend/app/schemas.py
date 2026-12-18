@@ -71,6 +71,7 @@ class DocumentVerifyRequest(BaseModel):
     category: Optional[str] = Field(default=None, max_length=100)
     document_date: Optional[str] = Field(default=None, max_length=32)
     verify: bool = True
+    extraction_method: Optional[str] = Field(default=None, max_length=64)
 
 
 class SourceReference(BaseModel):
