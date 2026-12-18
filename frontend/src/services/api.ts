@@ -2,8 +2,13 @@ import axios from "axios";
 import { supabase } from "../lib/supabaseClient";
 import { BackendHealth } from "../types";
 
+const rawApiUrl = import.meta.env.VITE_API_URL?.toString().trim();
 export const API_BASE_URL =
-  import.meta.env.VITE_API_URL?.toString().trim() || "http://localhost:8000";
+  rawApiUrl !== undefined && rawApiUrl !== ""
+    ? rawApiUrl.replace(/\/+$/, "")
+    : import.meta.env.PROD
+      ? ""
+      : "http://localhost:8000";
 
 const TOKEN_STORAGE_KEY = "medimemory_access_token";
 const AUTH_MODE_KEY = "medimemory_auth_mode";
