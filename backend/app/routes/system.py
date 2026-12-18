@@ -32,5 +32,7 @@ def health_check():
             "email_provider": get_email_provider(),
             "whatsapp_notifications": settings.whatsapp_configured,
             "whatsapp_provider": get_whatsapp_provider(),
+            "database_backend": settings.database_backend,
+            "database_persistent": settings.database_persistent,
         },
     }

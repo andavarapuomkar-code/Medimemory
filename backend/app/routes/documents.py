@@ -6,8 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -17,7 +16,9 @@ from app.models import Document, DocumentTextChunk, User
 from app.schemas import DocumentDetailOut, DocumentOut, DocumentVerifyRequest
 from app.security import (
     SecurityValidationError,
+    decrypt_bytes,
     decrypt_text,
+    encrypt_bytes,
     encrypt_text,
     safe_storage_path,
     validate_uploaded_file,
@@ -37,6 +38,32 @@ def _get_owned_document(db: Session, document_id: str, user_id: str) -> Document
             detail="Document not found or access denied.",
         )
     return doc
+
+
+def _restore_document_file(doc: Document) -> tuple[Path, bytes]:
+    """Return a valid local path and raw bytes, restoring from encrypted DB storage if needed."""
+    upload_root = settings.upload_dir.resolve()
+    upload_root.mkdir(parents=True, exist_ok=True)
+    file_path = Path(doc.file_path).resolve()
+    if upload_root in file_path.parents and file_path.exists():
+        return file_path, file_path.read_bytes()
+
+    if doc.encrypted_file_data:
+        raw_bytes = decrypt_bytes(doc.encrypted_file_data)
+        safe_name = Path(doc.stored_filename or f"{doc.id}.{doc.file_type.lower()}").name
+        restored_path = (upload_root / safe_name).resolve()
+        if upload_root not in restored_path.parents:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid stored filename reference.",
+            )
+        restored_path.write_bytes(raw_bytes)
+        return restored_path, raw_bytes
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Stored document file could not be found.",
+    )
 
 
 @router.post("/upload", response_model=DocumentDetailOut, status_code=status.HTTP_201_CREATED)
@@ -73,6 +100,7 @@ async def upload_document(
         document_date=document_date.strip(),
         processing_status="Processing",
         verification_status="Unverified",
+        encrypted_file_data=encrypt_bytes(content),
     )
     db.add(doc)
     db.flush()
@@ -250,13 +278,7 @@ def reprocess_document_ocr(
 ):
     """Re-run PDF/OCR extraction on an already uploaded document."""
     doc = _get_owned_document(db, document_id, current_user.id)
-    file_path = Path(doc.file_path).resolve()
-    upload_root = settings.upload_dir.resolve()
-    if upload_root not in file_path.parents or not file_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Stored document file could not be found.",
-        )
+    file_path, _ = _restore_document_file(doc)
 
     extraction = extract_document_text(file_path, doc.file_type)
     doc.page_count = extraction.page_count
@@ -299,17 +321,12 @@ def download_document(
     db: Session = Depends(get_db),
 ):
     doc = _get_owned_document(db, document_id, current_user.id)
-    file_path = Path(doc.file_path).resolve()
-    upload_root = settings.upload_dir.resolve()
-    if upload_root not in file_path.parents or not file_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Stored document file could not be found.",
-        )
-    return FileResponse(
-        path=str(file_path),
+    _, raw_bytes = _restore_document_file(doc)
+    safe_download_name = Path(doc.document_name).name.replace('"', "")
+    return Response(
+        content=raw_bytes,
         media_type=doc.mime_type,
-        filename=doc.document_name,
+        headers={"Content-Disposition": f'attachment; filename="{safe_download_name}"'},
     )
 
 

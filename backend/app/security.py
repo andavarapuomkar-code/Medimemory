@@ -48,6 +48,23 @@ def decrypt_text(ciphertext: str) -> str:
         raise SecurityValidationError("Stored encrypted medical text could not be decrypted.") from exc
 
 
+def encrypt_bytes(raw: bytes) -> str:
+    """Encrypt raw uploaded file bytes with Fernet for persistent DB storage."""
+    if not raw:
+        return ""
+    return _get_fernet().encrypt(raw).decode("utf-8")
+
+
+def decrypt_bytes(ciphertext: str) -> bytes:
+    """Decrypt Fernet-encrypted file bytes."""
+    if not ciphertext:
+        return b""
+    try:
+        return _get_fernet().decrypt(ciphertext.encode("utf-8"))
+    except InvalidToken as exc:
+        raise SecurityValidationError("Stored encrypted document file could not be decrypted.") from exc
+
+
 def validate_uploaded_file(content: bytes, filename: str, max_bytes: int) -> Tuple[str, str]:
     """Validate file size, magic-byte signature, and internal structure for PDF/PNG/JPEG."""
     if not content:

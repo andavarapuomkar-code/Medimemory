@@ -150,12 +150,21 @@ class MediMemoryBackendTests(unittest.TestCase):
         self.assertEqual(doc_data["verification_status"], "Unverified")
         self.assertIn("Hemoglobin", doc_data["extracted_text"])
 
-        # Verify database stores Fernet ciphertext, not plaintext
+        # Verify database stores Fernet ciphertext and encrypted file bytes, not plaintext
         with SessionLocal() as db:
             db_doc = db.query(Document).filter(Document.id == doc_id).first()
             self.assertIsNotNone(db_doc)
             self.assertNotIn("Hemoglobin", db_doc.extracted_text_encrypted)
             self.assertIn("Hemoglobin", decrypt_text(db_doc.extracted_text_encrypted))
+            self.assertTrue(bool(db_doc.encrypted_file_data))
+            stored_file = Path(db_doc.file_path)
+
+        # Simulate ephemeral /tmp disk loss and verify encrypted DB fallback restores downloads
+        if stored_file.exists():
+            stored_file.unlink()
+        dl_resp = self.client.get(f"/api/documents/{doc_id}/download", headers=headers_a)
+        self.assertEqual(dl_resp.status_code, 200)
+        self.assertEqual(dl_resp.content, pdf_bytes)
 
         # Unverified document must NOT be returned by AI assistant
         ai_before = self.client.post(

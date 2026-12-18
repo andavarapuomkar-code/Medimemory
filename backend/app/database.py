@@ -11,6 +11,7 @@ if os.name == "nt":
 
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
 
@@ -21,9 +22,15 @@ class Base(DeclarativeBase):
 
 def _build_engine(database_url: str):
     connect_args = {}
+    engine_kwargs: dict = {"future": True}
     if database_url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
-    engine = create_engine(database_url, connect_args=connect_args, future=True)
+    else:
+        engine_kwargs["pool_pre_ping"] = True
+        if os.getenv("VERCEL"):
+            engine_kwargs["poolclass"] = NullPool
+
+    engine = create_engine(database_url, connect_args=connect_args, **engine_kwargs)
 
     if database_url.startswith("sqlite"):
 
@@ -62,6 +69,9 @@ def _ensure_additive_columns() -> None:
             "whatsapp_error": "ALTER TABLE notifications ADD COLUMN whatsapp_error VARCHAR(300) NOT NULL DEFAULT ''",
             "email_status": "ALTER TABLE notifications ADD COLUMN email_status VARCHAR(32) NOT NULL DEFAULT 'disabled'",
             "email_error": "ALTER TABLE notifications ADD COLUMN email_error VARCHAR(300) NOT NULL DEFAULT ''",
+        },
+        "documents": {
+            "encrypted_file_data": "ALTER TABLE documents ADD COLUMN encrypted_file_data TEXT NOT NULL DEFAULT ''",
         },
     }
     with engine.begin() as conn:

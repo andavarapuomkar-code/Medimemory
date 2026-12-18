@@ -7,6 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from cryptography.fernet import Fernet
 
@@ -134,6 +135,39 @@ class Settings:
     def email_configured(self) -> bool:
         return self.smtp_configured or self.resend_configured
 
+    @property
+    def database_backend(self) -> str:
+        return "sqlite" if self.database_url.startswith("sqlite") else "postgresql"
+
+    @property
+    def database_persistent(self) -> bool:
+        if self.database_backend != "sqlite":
+            return True
+        return "/tmp/" not in self.database_url and "\\tmp\\" not in self.database_url
+
+
+def _normalize_database_url(raw_url: str) -> str:
+    """Normalize Postgres connection URIs for SQLAlchemy + psycopg2 on serverless hosts."""
+    url = raw_url.strip()
+    if not url or url.startswith("sqlite"):
+        return url
+
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg2://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg2://" + url[len("postgresql://") :]
+
+    if url.startswith("postgresql"):
+        parts = urlsplit(url)
+        query_items = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() != "pgbouncer"]
+        query_keys = {k.lower() for k, _ in query_items}
+        host = (parts.hostname or "").lower()
+        if host and host not in {"localhost", "127.0.0.1", "::1"} and "sslmode" not in query_keys:
+            query_items.append(("sslmode", "require"))
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment))
+
+    return url
+
 
 def _resolve_encryption_key(demo_mode: bool) -> str:
     env_key = os.getenv("ENCRYPTION_KEY", "").strip()
@@ -199,7 +233,15 @@ def load_settings() -> Settings:
         if is_vercel
         else f"sqlite:///{(BASE_DIR / 'medimemory.db').as_posix()}"
     )
-    database_url = os.getenv("DATABASE_URL", default_db).strip()
+    raw_db_url = (
+        os.getenv("DATABASE_URL", "").strip()
+        or os.getenv("POSTGRES_URL_NON_POOLING", "").strip()
+        or os.getenv("POSTGRES_URL", "").strip()
+        or os.getenv("POSTGRES_PRISMA_URL", "").strip()
+        or os.getenv("SUPABASE_DB_URL", "").strip()
+        or default_db
+    )
+    database_url = _normalize_database_url(raw_db_url)
 
     try:
         smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")

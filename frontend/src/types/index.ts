@@ -214,5 +214,7 @@ export interface BackendHealth {
     email_provider?: string;
     whatsapp_notifications?: boolean;
     whatsapp_provider?: string;
+    database_backend?: "postgresql" | "sqlite";
+    database_persistent?: boolean;
   };
 }

@@ -119,6 +119,7 @@ class Document(Base):
         String(32), nullable=False, default="Unverified"
     )  # Unverified, Verified
     extracted_text_encrypted: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    encrypted_file_data: Mapped[str] = mapped_column(Text, nullable=False, default="")
     page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     extraction_method: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     error_message: Mapped[str] = mapped_column(Text, nullable=False, default="")

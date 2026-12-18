@@ -44,7 +44,7 @@ const MOBILE_NAV = [
 ];
 
 export const AppLayout: React.FC = () => {
-  const { user, authMode, unreadCount, signOut, refreshUnreadCount } = useAuth();
+  const { user, authMode, backendHealth, unreadCount, signOut, refreshUnreadCount } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -271,6 +271,19 @@ export const AppLayout: React.FC = () => {
         </header>
 
         <main className="page-content">
+          {authMode !== "demo-local" &&
+            backendHealth &&
+            backendHealth.capabilities.database_persistent === false && (
+              <div className="alert alert-warning" style={{ marginBottom: 16 }}>
+                <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <strong>Temporary Serverless Storage Active:</strong> No external PostgreSQL{" "}
+                  <code>DATABASE_URL</code> is connected yet, so uploaded records reset after
+                  serverless restarts. Connect Supabase PostgreSQL or Vercel Neon Postgres in your
+                  Vercel environment variables for permanent persistence across logins.
+                </div>
+              </div>
+            )}
           <Outlet />
         </main>
       </div>
