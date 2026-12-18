@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -37,11 +38,13 @@ logging.basicConfig(
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    start_scheduler()
+    if not os.getenv("VERCEL"):
+        start_scheduler()
     try:
         yield
     finally:
-        shutdown_scheduler()
+        if not os.getenv("VERCEL"):
+            shutdown_scheduler()
 
 
 app = FastAPI(
@@ -54,6 +57,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

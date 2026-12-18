@@ -240,3 +240,31 @@ Medication reminders are persisted in the `medication_reminders` database table.
 - **Tesseract OCR**: Requires the native `tesseract` binary on system `PATH` for automated image/scanned-PDF OCR.
 - **Retrieval Layer**: Uses ephemeral in-memory SQLite FTS5 over decrypted verified chunks for the prototype so no plaintext is indexed on disk; vector embeddings can be swapped into `VerifiedRecordRetriever` in `backend/app/services/rag.py`.
 - **Medical Disclaimer**: MediMemory is an academic/prototype health-record organization tool and is not a certified medical device or HIPAA-audited production deployment.
+
+---
+
+## 10. Deploying to Vercel
+
+### Recommended Setup: Frontend on Vercel + Persistent Backend on Render
+
+Because MediMemory runs a continuous **APScheduler** background worker for scheduled medication reminders and stores uploaded documents locally, the cleanest production architecture is:
+
+1. **Deploy the Backend on Render** (using the included `render.yaml` & `backend/Procfile`):
+   - Connect your GitHub repo (`andavarapuomkar-code/Medimemory`) on https://render.com (**New → Blueprint** or **Web Service** with root directory `backend`).
+   - Add environment variables: `SUPABASE_URL`, `SUPABASE_KEY`, `DATABASE_URL` (e.g. your Supabase Postgres connection string), `ENCRYPTION_KEY`, `SMTP_USER`, `SMTP_PASSWORD`, `DEMO_MODE=false`, and `CORS_ORIGINS=https://your-vercel-app.vercel.app`.
+   - Copy your Render backend URL (e.g. `https://medimemory-api.onrender.com`).
+
+2. **Deploy the Frontend on Vercel**:
+   - Import `andavarapuomkar-code/Medimemory` on https://vercel.com/new.
+   - Set **Root Directory** to **`frontend`** (`frontend/vercel.json` is already configured with SPA fallback rewrites).
+   - Add Vercel Environment Variables:
+     - `VITE_SUPABASE_URL`
+     - `VITE_SUPABASE_PUBLISHABLE_KEY`
+     - `VITE_API_URL=https://medimemory-api.onrender.com`
+   - Click **Deploy**.
+
+3. **Allow Your Vercel URL in Supabase**:
+   - In Supabase Dashboard → **Authentication → URL Configuration**, add your Vercel URL (`https://your-app.vercel.app` and `https://your-app.vercel.app/**`) to **Site URL** and **Redirect URLs**.
+
+### Alternative: Backend Serverless on Vercel
+`backend/vercel.json` and `backend/api/index.py` are also included if you want to deploy `backend` as a second Vercel project (Root Directory: `backend`). Note that Vercel Serverless functions are stateless: set `DATABASE_URL` to a hosted PostgreSQL database (such as Supabase Postgres), and note that `APScheduler` background cron jobs do not persist between serverless invocations.

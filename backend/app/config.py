@@ -153,7 +153,9 @@ def _resolve_encryption_key(demo_mode: bool) -> str:
             "python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
         )
 
-    dev_key_file = BASE_DIR / ".dev_encryption.key"
+    dev_key_file = (
+        Path("/tmp/.dev_encryption.key") if os.getenv("VERCEL") else (BASE_DIR / ".dev_encryption.key")
+    )
     if dev_key_file.exists():
         stored_key = dev_key_file.read_text(encoding="utf-8").strip()
         try:
@@ -174,7 +176,9 @@ def _resolve_encryption_key(demo_mode: bool) -> str:
 def load_settings() -> Settings:
     """Create and validate Settings from environment variables."""
     demo_mode = _parse_bool(os.getenv("DEMO_MODE"), default=True)
-    upload_dir_raw = os.getenv("UPLOAD_DIR", "./uploads").strip() or "./uploads"
+    is_vercel = bool(os.getenv("VERCEL"))
+    default_upload = "/tmp/medimemory_uploads" if is_vercel else "./uploads"
+    upload_dir_raw = os.getenv("UPLOAD_DIR", default_upload).strip() or default_upload
     upload_dir = Path(upload_dir_raw)
     if not upload_dir.is_absolute():
         upload_dir = (BASE_DIR / upload_dir).resolve()
@@ -190,7 +194,12 @@ def load_settings() -> Settings:
 
     encryption_key = _resolve_encryption_key(demo_mode)
 
-    database_url = os.getenv("DATABASE_URL", f"sqlite:///{(BASE_DIR / 'medimemory.db').as_posix()}").strip()
+    default_db = (
+        "sqlite:////tmp/medimemory.db"
+        if is_vercel
+        else f"sqlite:///{(BASE_DIR / 'medimemory.db').as_posix()}"
+    )
+    database_url = os.getenv("DATABASE_URL", default_db).strip()
 
     try:
         smtp_port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
