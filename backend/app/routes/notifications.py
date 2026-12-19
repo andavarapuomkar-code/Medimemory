@@ -13,6 +13,7 @@ from app.models import Notification, User
 from app.schemas import NotificationOut
 from app.services.audit import create_notification
 from app.services.email_service import send_email_notification
+from app.services.scheduler import process_due_reminders
 from app.services.whatsapp import send_whatsapp_message
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
@@ -23,6 +24,7 @@ def list_notifications(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    process_due_reminders(db, user_id=current_user.id)
     return (
         db.query(Notification)
         .filter(Notification.user_id == current_user.id)

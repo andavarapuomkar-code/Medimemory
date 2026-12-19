@@ -97,6 +97,7 @@ export interface MedicationReminder {
   medication_name: string;
   reminder_time: string;
   schedule: "daily" | "weekdays" | "weekly" | "custom";
+  timezone_offset_minutes?: number;
   enabled: boolean;
   last_notification_status: string;
   last_triggered_at?: string | null;

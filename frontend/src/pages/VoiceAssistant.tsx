@@ -16,12 +16,14 @@ import { AppLanguage, VoiceAskReply } from "../types";
 
 interface BrowserSpeechRecognition extends EventTarget {
   lang: string;
+  continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
   start: () => void;
   stop: () => void;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((ev: { results: ArrayLike<{ isFinal?: boolean } & ArrayLike<{ transcript: string }>> }) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
+  onend: (() => void) | null;
 }
 
 declare global {
@@ -41,18 +43,25 @@ export const VoiceAssistant: React.FC = () => {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [manualTranscript, setManualTranscript] = useState("");
   const [result, setResult] = useState<VoiceAskReply | null>(null);
+  const [speaking, setSpeaking] = useState(false);
   const [error, setError] = useState("");
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
+  const speechEndResolveRef = useRef<(() => void) | null>(null);
+  const speechEndPromiseRef = useRef<Promise<void> | null>(null);
   const capturedSpeechRef = useRef<string>("");
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const responseAudioRef = useRef<HTMLAudioElement | null>(null);
 
+  const elevenLabsReady = Boolean(backendHealth?.capabilities?.elevenlabs_voice);
+
   const startRecording = async () => {
     setError("");
     capturedSpeechRef.current = "";
+    speechEndPromiseRef.current = null;
+    speechEndResolveRef.current = null;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
@@ -62,32 +71,55 @@ export const VoiceAssistant: React.FC = () => {
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (speechEndPromiseRef.current) {
+          await Promise.race([
+            speechEndPromiseRef.current,
+            new Promise<void>((resolve) => window.setTimeout(resolve, 900)),
+          ]);
+        }
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
         const url = URL.createObjectURL(blob);
         setAudioUrl(url);
         await submitAudio(blob, capturedSpeechRef.current);
       };
 
-      // Also start browser SpeechRecognition when ElevenLabs isn't configured for Local Demo support
+      // Start browser SpeechRecognition with continuous interim capture when ElevenLabs STT is not configured
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (SpeechRec) {
         const rec = new SpeechRec();
         rec.lang = language === "te" ? "te-IN" : language === "hi" ? "hi-IN" : "en-US";
-        rec.interimResults = false;
+        rec.continuous = true;
+        rec.interimResults = true;
         rec.maxAlternatives = 1;
+        speechEndPromiseRef.current = new Promise<void>((resolve) => {
+          speechEndResolveRef.current = resolve;
+        });
         rec.onresult = (ev) => {
-          const text = ev.results?.[0]?.[0]?.transcript || "";
-          capturedSpeechRef.current = text;
-          setManualTranscript(text);
+          const parts: string[] = [];
+          for (let i = 0; i < ev.results.length; i += 1) {
+            const alt = ev.results[i]?.[0]?.transcript;
+            if (alt) parts.push(alt.trim());
+          }
+          const combined = parts.join(" ").trim();
+          if (combined) {
+            capturedSpeechRef.current = combined;
+            setManualTranscript(combined);
+          }
         };
         rec.onerror = () => {
-          // ignore if browser speech recognition is blocked offline
+          speechEndResolveRef.current?.();
+          speechEndResolveRef.current = null;
+        };
+        rec.onend = () => {
+          speechEndResolveRef.current?.();
+          speechEndResolveRef.current = null;
         };
         try {
           rec.start();
           speechRecRef.current = rec;
         } catch {
-          // ignore
+          speechEndPromiseRef.current = null;
+          speechEndResolveRef.current = null;
         }
       }
 
@@ -96,7 +128,7 @@ export const VoiceAssistant: React.FC = () => {
       setRecording(true);
     } catch {
       setError(
-        "Microphone access was denied or unavailable. You can upload an audio file or type a spoken demo prompt below."
+        "Microphone access was denied or unavailable. You can upload an audio file or type your question in the Spoken Question box below."
       );
     }
   };
@@ -105,7 +137,8 @@ export const VoiceAssistant: React.FC = () => {
     try {
       speechRecRef.current?.stop();
     } catch {
-      // ignore
+      speechEndResolveRef.current?.();
+      speechEndResolveRef.current = null;
     }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
@@ -114,13 +147,21 @@ export const VoiceAssistant: React.FC = () => {
   };
 
   const submitAudio = async (blob: Blob | null, transcriptHint: string) => {
-    setProcessing(true);
     setError("");
+    const effectiveTranscript =
+      transcriptHint.trim() ||
+      manualTranscript.trim() ||
+      (authMode === "demo-local" ? "What was my previous hemoglobin value?" : "");
+
+    if (!elevenLabsReady && !effectiveTranscript) {
+      setError(
+        "Recording saved, but automatic speech transcription requires Chrome/Edge Web Speech support or an ElevenLabs API key on the server. Type your question in 'Spoken Question / Demo Transcript Override' below and click Ask."
+      );
+      return;
+    }
+
+    setProcessing(true);
     try {
-      const effectiveTranscript =
-        transcriptHint.trim() ||
-        manualTranscript.trim() ||
-        (authMode === "demo-local" ? "What was my previous hemoglobin value?" : "");
       const res = await healthcareService.askVoice(authMode, blob, effectiveTranscript, language);
       setResult(res);
       showToast("Voice query processed from verified records.", "success");
@@ -145,11 +186,23 @@ export const VoiceAssistant: React.FC = () => {
 
   const playResponseAudio = () => {
     if (!result) return;
+    if (speaking) {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (responseAudioRef.current) {
+        responseAudioRef.current.pause();
+        responseAudioRef.current.currentTime = 0;
+      }
+      setSpeaking(false);
+      return;
+    }
+
     if (result.audio_base64 && result.audio_mime_type) {
       const src = `data:${result.audio_mime_type};base64,${result.audio_base64}`;
       if (responseAudioRef.current) {
         responseAudioRef.current.src = src;
-        responseAudioRef.current.play();
+        responseAudioRef.current.onended = () => setSpeaking(false);
+        setSpeaking(true);
+        responseAudioRef.current.play().catch(() => setSpeaking(false));
       }
       return;
     }
@@ -157,13 +210,14 @@ export const VoiceAssistant: React.FC = () => {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(result.answer);
       utter.lang = language === "te" ? "te-IN" : language === "hi" ? "hi-IN" : "en-US";
+      utter.onend = () => setSpeaking(false);
+      utter.onerror = () => setSpeaking(false);
+      setSpeaking(true);
       window.speechSynthesis.speak(utter);
     } else {
       showToast("Browser speech synthesis is unavailable.", "info");
     }
   };
-
-  const elevenLabsReady = Boolean(backendHealth?.capabilities?.elevenlabs_voice);
 
   return (
     <div>
@@ -323,7 +377,15 @@ export const VoiceAssistant: React.FC = () => {
             </h2>
             {result && (
               <button type="button" className="btn btn-primary btn-sm" onClick={playResponseAudio}>
-                <Play size={14} /> Play Response
+                {speaking ? (
+                  <>
+                    <Square size={14} /> Stop Audio
+                  </>
+                ) : (
+                  <>
+                    <Play size={14} /> Play Response
+                  </>
+                )}
               </button>
             )}
           </div>

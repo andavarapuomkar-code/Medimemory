@@ -154,12 +154,14 @@ class ReminderCreate(BaseModel):
     medication_id: str
     reminder_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     schedule: str = Field(default="daily", pattern="^(daily|weekdays|weekly|custom)$")
+    timezone_offset_minutes: int = Field(default=0, ge=-720, le=840)
     enabled: bool = True
 
 
 class ReminderUpdate(BaseModel):
     reminder_time: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     schedule: Optional[str] = Field(default=None, pattern="^(daily|weekdays|weekly|custom)$")
+    timezone_offset_minutes: Optional[int] = Field(default=None, ge=-720, le=840)
     enabled: Optional[bool] = None
 
 
@@ -171,6 +173,7 @@ class ReminderOut(BaseModel):
     medication_name: str = ""
     reminder_time: str
     schedule: str
+    timezone_offset_minutes: int = 0
     enabled: bool
     last_notification_status: str
     last_triggered_at: Optional[UTCDatetime] = None

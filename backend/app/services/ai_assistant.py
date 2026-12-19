@@ -75,11 +75,24 @@ def _to_source_refs(chunks: List[RetrievedChunk]) -> List[SourceReference]:
     return refs
 
 
+_DEMO_STOPWORDS = {
+    "what", "was", "were", "when", "where", "which", "who", "how", "why",
+    "is", "are", "am", "the", "my", "your", "from", "for", "with", "this",
+    "that", "about", "have", "has", "show", "tell", "give", "find", "list",
+    "please", "previous", "latest", "uploaded", "report", "reports",
+    "record", "records", "medical", "document", "documents", "summarize",
+    "summary", "information", "info", "prescription", "prescriptions",
+    "medicine", "medicines", "medication", "medications", "sheet", "details",
+    "explain", "read", "values", "results",
+}
+
+
 def _build_local_demo_answer(
     question: str,
     language: str,
     chunks: List[RetrievedChunk],
     verified_docs: List[Document],
+    has_unverified_docs: bool = False,
 ) -> Tuple[str, bool]:
     """Explicitly labeled local demonstration response when OpenAI API key is not configured."""
     q_lower = question.lower()
@@ -96,14 +109,27 @@ def _build_local_demo_answer(
         return msg, False
 
     if not verified_docs:
-        msg = {
-            "en": "[Local Demo Mode - No OpenAI Key] You do not have any verified medical documents yet. Upload and verify a medical document so I can answer questions from it.",
-            "te": "[లోకల్ డెమో మోడ్] మీ వద్ద ఇంకా ధృవీకరించబడిన వైద్య పత్రాలు లేవు. దయచేసి ఒక పత్రాన్ని అప్‌లోడ్ చేసి ధృవీకరించండి.",
-            "hi": "[लोकल डेमो मोड] आपके पास अभी कोई सत्यापित मेडिकल दस्तावेज़ नहीं है। कृपया पहले एक दस्तावेज़ अपलोड करके सत्यापित करें।",
-        }[language]
+        if has_unverified_docs:
+            msg = {
+                "en": "[Local Demo Mode - No OpenAI Key] Your uploaded documents are still marked Unverified. Open Medical Documents -> Review -> Verify Document first so I can answer from them.",
+                "te": "[లోకల్ డెమో మోడ్] మీరు అప్‌లోడ్ చేసిన పత్రాలు ఇంకా ధృవీకరించబడలేదు. ముందుగా Medical Documents -> Review -> Verify Document పై క్లిక్ చేయండి.",
+                "hi": "[लोकल डेमो मोड] आपके अपलोड किए गए दस्तावेज़ अभी सत्यापित नहीं हैं। कृपया पहले Medical Documents -> Review -> Verify Document पर क्लिक करें।",
+            }[language]
+        else:
+            msg = {
+                "en": "[Local Demo Mode - No OpenAI Key] You do not have any verified medical documents yet. Upload and verify a medical document so I can answer questions from it.",
+                "te": "[లోకల్ డెమో మోడ్] మీ వద్ద ఇంకా ధృవీకరించబడిన వైద్య పత్రాలు లేవు. దయచేసి ఒక పత్రాన్ని అప్‌లోడ్ చేసి ధృవీకరించండి.",
+                "hi": "[लोकल डेमो मोड] आपके पास अभी कोई सत्यापित मेडिकल दस्तावेज़ नहीं है। कृपया पहले एक दस्तावेज़ अपलोड करके सत्यापित करें।",
+            }[language]
         return msg, False
 
-    if "what medical documents" in q_lower or "uploaded" in q_lower or "list" in q_lower:
+    is_catalog_query = (
+        "what medical documents" in q_lower
+        or "which medical documents" in q_lower
+        or "list" in q_lower
+        or ("uploaded" in q_lower and "summarize" not in q_lower and "summary" not in q_lower and "show" not in q_lower and "explain" not in q_lower)
+    )
+    if is_catalog_query:
         doc_lines = "\n".join(
             f"- {d.document_name} ({d.category}, dated {d.document_date or d.upload_timestamp.strftime('%Y-%m-%d')})"
             for d in verified_docs
@@ -123,12 +149,31 @@ def _build_local_demo_answer(
         }[language]
         return msg, False
 
-    # Extract key matching sentences from retrieved verified chunks
+    # Extract matching sentences across retrieved verified chunks
+    query_words = {
+        w
+        for w in re.findall(r"[a-zA-Z0-9]+", q_lower)
+        if len(w) > 2 and w not in _DEMO_STOPWORDS
+    }
+    matched_lines: List[str] = []
+    all_lines: List[str] = []
+    for ch in chunks[:3]:
+        for raw_ln in ch.text.splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            if ln not in all_lines:
+                all_lines.append(ln)
+            if query_words and any(w in ln.lower() for w in query_words) and ln not in matched_lines:
+                matched_lines.append(ln)
+
+    selected_lines = list(matched_lines)
+    if len(selected_lines) < 3:
+        for ln in all_lines:
+            if ln not in selected_lines:
+                selected_lines.append(ln)
+    excerpt_text = "\n".join(selected_lines[:12])
     top = chunks[0]
-    lines = [ln.strip() for ln in top.text.splitlines() if ln.strip()]
-    query_words = {w for w in re.findall(r"[a-zA-Z0-9]+", q_lower) if len(w) > 2}
-    matched_lines = [ln for ln in lines if any(w in ln.lower() for w in query_words)]
-    excerpt_text = "\n".join((matched_lines or lines)[:5])
 
     header = {
         "en": f"[Local Demo Mode - No OpenAI Key] Recorded information from '{top.document_name}' ({top.document_date}, {top.page_reference}):",
@@ -154,6 +199,14 @@ class MedicalAIAssistant:
             .order_by(Document.upload_timestamp.desc())
             .all()
         )
+        has_unverified = False
+        if not verified_docs:
+            has_unverified = (
+                db.query(Document)
+                .filter(Document.user_id == user_id, Document.verification_status != "Verified")
+                .count()
+                > 0
+            )
         chunks = self.retriever.retrieve(db, user_id, question, top_k=5)
         sources = _to_source_refs(chunks)
 
@@ -162,7 +215,9 @@ class MedicalAIAssistant:
                 raise RuntimeError(
                     "OPENAI_API_KEY is not configured. Add a valid OpenAI API key or enable DEMO_MODE=true."
                 )
-            answer_text, grounded = _build_local_demo_answer(question, language, chunks, verified_docs)
+            answer_text, grounded = _build_local_demo_answer(
+                question, language, chunks, verified_docs, has_unverified
+            )
             return AIChatResponse(
                 answer=answer_text,
                 language=language,

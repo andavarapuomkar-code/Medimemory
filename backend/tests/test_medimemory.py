@@ -647,6 +647,106 @@ class MediMemoryBackendTests(unittest.TestCase):
         self.assertTrue(any(n["email_status"] == "sent" for n in notifs))
         self.assertGreaterEqual(mock_smtp.__enter__.return_value.send_message.call_count, 3)
 
+    def test_09_due_reminders_trigger_ai_summary_and_voice(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from app.models import MedicationReminder
+        from app.services import email_service as email_mod
+
+        headers = self._login("assistant.tester@example.com", "Assistant Tester")
+
+        med = self.client.post(
+            "/api/medications",
+            headers=headers,
+            json={"medication_name": "Dolo 650", "dosage": "650 mg", "frequency": "Once daily"},
+        ).json()
+        rem = self.client.post(
+            "/api/reminders",
+            headers=headers,
+            json={
+                "medication_id": med["id"],
+                "reminder_time": "08:00",
+                "schedule": "daily",
+                "timezone_offset_minutes": 330,
+                "enabled": True,
+            },
+        ).json()
+
+        # Backdate reminder creation and target time slightly to simulate a scheduled minute arriving
+        with SessionLocal() as db:
+            db_rem = db.query(MedicationReminder).filter(MedicationReminder.id == rem["id"]).first()
+            local_now = datetime.now(timezone.utc) + timedelta(minutes=330)
+            db_rem.created_at = datetime.now(timezone.utc) - timedelta(hours=1)
+            db_rem.reminder_time = (local_now - timedelta(minutes=1)).strftime("%H:%M")
+            db_rem.last_triggered_at = None
+            db.commit()
+
+        fake_email_settings = SimpleNamespace(
+            smtp_configured=True,
+            smtp_host="smtp.gmail.com",
+            smtp_port=587,
+            smtp_user="sender@gmail.com",
+            smtp_password="app_password_16ch",
+            smtp_from_email="sender@gmail.com",
+            smtp_from_name="MediMemory",
+            smtp_use_tls=True,
+            resend_configured=False,
+            resend_api_key="",
+            resend_from_email="",
+        )
+        mock_smtp = MagicMock()
+        with patch.object(email_mod, "settings", fake_email_settings), patch.object(
+            email_mod.smtplib, "SMTP", return_value=mock_smtp
+        ):
+            due_resp = self.client.post("/api/reminders/process-due", headers=headers)
+            self.assertEqual(due_resp.status_code, 200)
+            self.assertEqual(due_resp.json()["triggered"], 1)
+
+            # Second sweep on same day must not double-send
+            due_again = self.client.post("/api/reminders/process-due", headers=headers)
+            self.assertEqual(due_again.json()["triggered"], 0)
+
+            # Manual Send Now button triggers immediately
+            trig_resp = self.client.post(f"/api/reminders/{rem['id']}/trigger", headers=headers)
+            self.assertEqual(trig_resp.status_code, 200)
+            self.assertIn("Email sent", trig_resp.json()["last_notification_status"])
+
+        # Upload & verify prescription PDF, then test AI summary + Voice Assistant
+        pdf_bytes = _make_pdf_bytes("CityCare Prescription: Tab Dolo 650mg SOS. Patient Blood Group: B Positive.")
+        doc_id = self.client.post(
+            "/api/documents/upload",
+            headers=headers,
+            files={"file": ("prescription.pdf", pdf_bytes, "application/pdf")},
+            data={"category": "Prescription"},
+        ).json()["id"]
+        self.client.put(
+            f"/api/documents/{doc_id}/verify",
+            headers=headers,
+            json={
+                "extracted_text": "CityCare Prescription\nTab Dolo 650mg SOS\nBlood Group: B Positive",
+                "category": "Prescription",
+                "verify": True,
+            },
+        )
+
+        ai_sum = self.client.post(
+            "/api/ai/chat",
+            headers=headers,
+            json={"question": "What medicines are in my prescription?", "language": "en"},
+        )
+        self.assertEqual(ai_sum.status_code, 200)
+        self.assertTrue(ai_sum.json()["grounded"])
+        self.assertIn("Dolo 650", ai_sum.json()["answer"])
+
+        voice_res = self.client.post(
+            "/api/voice/ask",
+            headers=headers,
+            data={"transcript_override": "Summarize my uploaded medical report", "language": "en"},
+        )
+        self.assertEqual(voice_res.status_code, 200, voice_res.text)
+        self.assertIn("Dolo 650", voice_res.json()["answer"])
+
 
 if __name__ == "__main__":
     unittest.main()

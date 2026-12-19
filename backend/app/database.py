@@ -73,6 +73,9 @@ def _ensure_additive_columns() -> None:
         "documents": {
             "encrypted_file_data": "ALTER TABLE documents ADD COLUMN encrypted_file_data TEXT NOT NULL DEFAULT ''",
         },
+        "medication_reminders": {
+            "timezone_offset_minutes": "ALTER TABLE medication_reminders ADD COLUMN timezone_offset_minutes INTEGER NOT NULL DEFAULT 0",
+        },
     }
     with engine.begin() as conn:
         for table_name, cols in migrations.items():

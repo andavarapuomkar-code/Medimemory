@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { BellRing, CheckCircle2, PauseCircle, Pill, Plus, Trash2 } from "lucide-react";
+import { BellRing, CheckCircle2, PauseCircle, Pill, Plus, Send, Trash2 } from "lucide-react";
 import { ConfirmModal, EmptyState, LoadingState } from "../components/common/CommonUI";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
@@ -86,13 +86,19 @@ export const Medications: React.FC = () => {
     e.preventDefault();
     if (!reminderTarget) return;
     try {
-      await healthcareService.createReminder(authMode, {
+      const created = await healthcareService.createReminder(authMode, {
         medication_id: reminderTarget.id,
         reminder_time: remTime,
         schedule: remSchedule,
+        timezone_offset_minutes: -new Date().getTimezoneOffset(),
         enabled: true,
       });
-      showToast("Reminder scheduled (in-app notifications).", "success");
+      await refreshUnreadCount();
+      if (created.last_notification_status.includes("Email sent")) {
+        showToast("Reminder scheduled and emailed to your logged-in address!", "success");
+      } else {
+        showToast("Reminder scheduled (in-app & email alerts at your local time).", "success");
+      }
       setReminderTarget(null);
       await loadMedications();
     } catch (err) {
@@ -102,10 +108,29 @@ export const Medications: React.FC = () => {
 
   const toggleReminder = async (remId: string, enabled: boolean) => {
     try {
-      await healthcareService.updateReminder(authMode, remId, { enabled: !enabled });
+      await healthcareService.updateReminder(authMode, remId, {
+        enabled: !enabled,
+        timezone_offset_minutes: -new Date().getTimezoneOffset(),
+      });
       await loadMedications();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to update reminder.", "error");
+    }
+  };
+
+  const handleTriggerReminder = async (remId: string) => {
+    try {
+      const updated = await healthcareService.triggerReminder(authMode, remId);
+      await refreshUnreadCount();
+      await loadMedications();
+      showToast(
+        updated.last_notification_status.includes("Email sent")
+          ? "Reminder notification sent to your email and inbox!"
+          : `Reminder triggered: ${updated.last_notification_status}`,
+        updated.last_notification_status.includes("Email sent") ? "success" : "info"
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not send reminder.", "error");
     }
   };
 
@@ -296,7 +321,15 @@ export const Medications: React.FC = () => {
                             <strong>{rem.reminder_time}</strong> ({rem.schedule}) •{" "}
                             {rem.last_notification_status}
                           </span>
-                          <div style={{ display: "flex", gap: 6 }}>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => handleTriggerReminder(rem.id)}
+                              title="Send reminder email & notification now"
+                            >
+                              <Send size={13} /> Send Now
+                            </button>
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"

@@ -23,21 +23,17 @@ const SUGGESTED_QUESTIONS = [
 ];
 
 export const AIAssistant: React.FC = () => {
-  const { authMode, user, refreshUnreadCount } = useAuth();
+  const { authMode, user, backendHealth, refreshUnreadCount } = useAuth();
   const { showToast } = useToast();
 
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [question, setQuestion] = useState("");
   const [language, setLanguage] = useState<AppLanguage>(user?.preferred_language || "en");
-  const [notifyEmail, setNotifyEmail] = useState<boolean>(
-    user?.email_notifications_enabled !== false
-  );
+  const [notifyEmail, setNotifyEmail] = useState<boolean>(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    setNotifyEmail(user?.email_notifications_enabled !== false);
-  }, [user?.email_notifications_enabled]);
+  const openaiReady = Boolean(backendHealth?.capabilities?.openai_rag);
 
   useEffect(() => {
     let active = true;
@@ -181,6 +177,13 @@ export const AIAssistant: React.FC = () => {
           <strong>Safety Notice:</strong> MediMemory only reads your{" "}
           <strong>verified</strong> records. It never diagnoses diseases, prescribes medications,
           or recommends dosage changes.
+          {!openaiReady && authMode !== "demo-local" && (
+            <span>
+              {" "}
+              (Running in local record-grounded mode because <code>OPENAI_API_KEY</code> is not
+              configured on the server.)
+            </span>
+          )}
         </div>
       </div>
 

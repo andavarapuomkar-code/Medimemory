@@ -58,6 +58,27 @@ export const AppLayout: React.FC = () => {
     setProfileDropdownOpen(false);
   }, [location.pathname]);
 
+  useEffect(() => {
+    if (!authMode || authMode === "demo-local") return;
+    let active = true;
+    const sweep = async () => {
+      try {
+        const res = await healthcareService.processDueReminders(authMode);
+        if (active && res.triggered > 0) {
+          await refreshUnreadCount();
+        }
+      } catch {
+        // ignore periodic background check errors
+      }
+    };
+    sweep();
+    const timer = window.setInterval(sweep, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [authMode, refreshUnreadCount]);
+
   const toggleNotifDropdown = async () => {
     const next = !notifDropdownOpen;
     setNotifDropdownOpen(next);

@@ -26,6 +26,16 @@ class RetrievedChunk:
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u097F\u0C00-\u0C7F]{2,}")
 
+_STOPWORDS = {
+    "what", "was", "were", "when", "where", "which", "who", "how", "why",
+    "is", "are", "am", "the", "a", "an", "my", "your", "our", "their",
+    "from", "for", "with", "this", "that", "these", "those", "about",
+    "have", "has", "had", "can", "could", "would", "should", "will",
+    "show", "tell", "give", "find", "list", "please", "does", "did",
+    "mention", "mentions", "mentioned", "previous", "latest", "recent",
+    "uploaded", "file", "into", "and", "or", "in", "on", "at", "to", "of",
+}
+
 # Cross-lingual medical keyword hints so Telugu/Hindi queries also match English verified records
 _MULTILINGUAL_HINTS = {
     "రక్త": ["blood", "hemoglobin", "cbc", "group"],
@@ -102,16 +112,23 @@ class VerifiedRecordRetriever:
             return []
 
         terms = _expand_query_terms(query)
-        if not terms:
+        meaningful_terms = [t for t in terms if t not in _STOPWORDS]
+        if not meaningful_terms:
             return decrypted_items[:top_k]
 
         # Ephemeral SQLite FTS5 ranking in memory (never writes plaintext to disk)
-        ranked = self._fts5_rank(decrypted_items, terms, top_k)
+        ranked = self._fts5_rank(decrypted_items, meaningful_terms, top_k)
         if ranked:
             return ranked
 
         # Fallback: include recent verified chunks if query is general ("what documents have I uploaded", "summarize")
-        general_triggers = {"document", "documents", "uploaded", "report", "reports", "summarize", "summary", "latest", "record", "records"}
+        general_triggers = {
+            "document", "documents", "uploaded", "report", "reports",
+            "summarize", "summary", "latest", "record", "records",
+            "prescription", "prescriptions", "medication", "medications",
+            "medicine", "medicines", "sheet", "details", "explain",
+            "read", "info", "information", "health", "medical",
+        }
         if any(t in general_triggers for t in terms):
             return decrypted_items[:top_k]
 

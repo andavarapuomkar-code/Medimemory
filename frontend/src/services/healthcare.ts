@@ -288,6 +288,7 @@ export const healthcareService = {
       medication_id: string;
       reminder_time: string;
       schedule: "daily" | "weekdays" | "weekly" | "custom";
+      timezone_offset_minutes?: number;
       enabled: boolean;
     }
   ): Promise<MedicationReminder> {
@@ -303,6 +304,18 @@ export const healthcareService = {
   ): Promise<MedicationReminder> {
     if (useMock(mode)) return mockStore.updateReminder(id, payload);
     const { data } = await apiClient.put<MedicationReminder>(`/api/reminders/${id}`, payload);
+    return data;
+  },
+
+  async processDueReminders(mode: AuthMode | null): Promise<{ triggered: number }> {
+    if (useMock(mode)) return { triggered: 0 };
+    const { data } = await apiClient.post<{ triggered: number }>("/api/reminders/process-due");
+    return data;
+  },
+
+  async triggerReminder(mode: AuthMode | null, id: string): Promise<MedicationReminder> {
+    if (useMock(mode)) return mockStore.updateReminder(id, {});
+    const { data } = await apiClient.post<MedicationReminder>(`/api/reminders/${id}/trigger`);
     return data;
   },
 

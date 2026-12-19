@@ -17,6 +17,7 @@ from app.models import (
     User,
 )
 from app.schemas import DashboardOut, DashboardStats, UserProfileOut
+from app.services.scheduler import process_due_reminders
 
 router = APIRouter(prefix="/api", tags=["Dashboard"])
 
@@ -26,6 +27,7 @@ def get_dashboard(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    process_due_reminders(db, user_id=current_user.id)
     total_documents = db.query(Document).filter(Document.user_id == current_user.id).count()
     verified_documents = (
         db.query(Document)

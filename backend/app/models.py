@@ -198,6 +198,7 @@ class MedicationReminder(Base):
     )
     reminder_time: Mapped[str] = mapped_column(String(16), nullable=False)  # HH:MM
     schedule: Mapped[str] = mapped_column(String(50), nullable=False, default="daily")
+    timezone_offset_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     last_notification_status: Mapped[str] = mapped_column(String(64), nullable=False, default="Scheduled")
     last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
