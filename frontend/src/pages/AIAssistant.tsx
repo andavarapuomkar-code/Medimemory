@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Bot,
   FileText,
@@ -32,8 +32,15 @@ export const AIAssistant: React.FC = () => {
   const [notifyEmail, setNotifyEmail] = useState<boolean>(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
 
   const openaiReady = Boolean(backendHealth?.capabilities?.openai_rag);
+
+  useEffect(() => {
+    if (chatBoxRef.current) {
+      chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
+    }
+  }, [messages, sending]);
 
   useEffect(() => {
     let active = true;
@@ -203,7 +210,7 @@ export const AIAssistant: React.FC = () => {
       </div>
 
       <div className="card">
-        <div className="chat-box">
+        <div className="chat-box" ref={chatBoxRef}>
           {messages.length === 0 ? (
             <div style={{ textAlign: "center", padding: "36px 12px", color: "var(--text-muted)" }}>
               <Bot size={32} color="var(--medical-blue)" style={{ marginBottom: 8 }} />

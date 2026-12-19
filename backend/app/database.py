@@ -77,6 +77,7 @@ def _ensure_additive_columns() -> None:
             "timezone_offset_minutes": "ALTER TABLE medication_reminders ADD COLUMN timezone_offset_minutes INTEGER NOT NULL DEFAULT 0",
         },
     }
+    is_sqlite = settings.database_url.startswith("sqlite")
     with engine.begin() as conn:
         for table_name, cols in migrations.items():
             if not inspector.has_table(table_name):
@@ -84,8 +85,10 @@ def _ensure_additive_columns() -> None:
             existing = {c["name"] for c in inspector.get_columns(table_name)}
             for col_name, ddl in cols.items():
                 if col_name not in existing:
-                    if not settings.database_url.startswith("sqlite") and "BOOLEAN" in ddl:
-                        ddl = ddl.replace("DEFAULT 0", "DEFAULT FALSE").replace("DEFAULT 1", "DEFAULT TRUE")
+                    if not is_sqlite:
+                        ddl = ddl.replace("ADD COLUMN ", "ADD COLUMN IF NOT EXISTS ")
+                        if "BOOLEAN" in ddl:
+                            ddl = ddl.replace("DEFAULT 0", "DEFAULT FALSE").replace("DEFAULT 1", "DEFAULT TRUE")
                     conn.execute(text(ddl))
 
 

@@ -739,6 +739,26 @@ class MediMemoryBackendTests(unittest.TestCase):
         self.assertTrue(ai_sum.json()["grounded"])
         self.assertIn("Dolo 650", ai_sum.json()["answer"])
 
+        # Asking about an unrecorded metric (hemoglobin) must abstain instead of dumping prescription lines
+        ai_missing = self.client.post(
+            "/api/ai/chat",
+            headers=headers,
+            json={"question": "What was my previous hemoglobin value?", "language": "en"},
+        )
+        self.assertEqual(ai_missing.status_code, 200)
+        self.assertFalse(ai_missing.json()["grounded"])
+        self.assertEqual(ai_missing.json()["sources"], [])
+
+        # Asking about recorded blood group returns the matching line
+        ai_bg = self.client.post(
+            "/api/ai/chat",
+            headers=headers,
+            json={"question": "Which medical records mention my recorded blood group?", "language": "en"},
+        )
+        self.assertEqual(ai_bg.status_code, 200)
+        self.assertTrue(ai_bg.json()["grounded"])
+        self.assertIn("B Positive", ai_bg.json()["answer"])
+
         voice_res = self.client.post(
             "/api/voice/ask",
             headers=headers,

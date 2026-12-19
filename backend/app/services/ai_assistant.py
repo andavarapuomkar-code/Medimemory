@@ -83,8 +83,27 @@ _DEMO_STOPWORDS = {
     "record", "records", "medical", "document", "documents", "summarize",
     "summary", "information", "info", "prescription", "prescriptions",
     "medicine", "medicines", "medication", "medications", "sheet", "details",
-    "explain", "read", "values", "results",
+    "explain", "read", "values", "value", "results", "result", "recorded",
+    "mention", "mentions", "mentioned",
 }
+
+_METRIC_SYNONYMS: list[tuple[str, tuple[str, ...]]] = [
+    ("hemoglobin", ("hemoglobin", "haemoglobin", "hb", "హిమోగ్లోబిన్", "हीमोग्लोबिन")),
+    ("blood group", ("blood group", "blood type", "abo", "rh", "బ్లడ్ గ్రూప్", "ब्लड ग्रुप")),
+    ("blood sugar / glucose", ("glucose", "sugar", "hba1c", "fbs", "ppbs", "rbs", "షుగర్", "शुगर")),
+    ("blood pressure", ("blood pressure", "bp", "systolic", "diastolic")),
+    ("cholesterol", ("cholesterol", "lipid", "ldl", "hdl", "triglyceride")),
+    ("platelets / CBC", ("platelet", "platelets", "wbc", "rbc", "cbc", "complete blood count")),
+    ("thyroid / TSH", ("thyroid", "tsh", "t3", "t4")),
+    ("creatinine / kidney", ("creatinine", "urea", "bun", "egfr", "kidney")),
+]
+
+
+def _detect_requested_metric(q_lower: str) -> tuple[str, tuple[str, ...]] | None:
+    for label, terms in _METRIC_SYNONYMS:
+        if any(t in q_lower for t in terms):
+            return label, terms
+    return None
 
 
 def _build_local_demo_answer(
@@ -148,6 +167,32 @@ def _build_local_demo_answer(
             "hi": "[लोकल डेमो मोड] आपके प्रश्न से मेल खाने वाला कोई सत्यापित मेडिकल रिकॉर्ड नहीं मिला।",
         }[language]
         return msg, False
+
+    requested_metric = _detect_requested_metric(q_lower)
+    if requested_metric is not None:
+        metric_label, metric_terms = requested_metric
+        metric_matches: List[tuple[RetrievedChunk, str]] = []
+        for ch in chunks:
+            for raw_ln in ch.text.splitlines():
+                ln = raw_ln.strip()
+                if ln and any(t in ln.lower() for t in metric_terms):
+                    metric_matches.append((ch, ln))
+        if not metric_matches:
+            not_found_msg = {
+                "en": f"[Local Demo Mode - No OpenAI Key] No verified record mentioning your {metric_label} was found in your uploaded verified documents.",
+                "te": f"[లోకల్ డెమో మోడ్] మీ ధృవీకరించబడిన పత్రాలలో {metric_label} గురించిన సమాచారం కనుగొనబడలేదు.",
+                "hi": f"[लोकल डेमो मोड] आपके सत्यापित दस्तावेज़ों में {metric_label} से संबंधित कोई जानकारी नहीं मिली।",
+            }[language]
+            return not_found_msg, False
+
+        top_chunk = metric_matches[0][0]
+        matched_text = "\n".join(dict.fromkeys(ln for _, ln in metric_matches[:8]))
+        header = {
+            "en": f"[Local Demo Mode - No OpenAI Key] Recorded {metric_label} from '{top_chunk.document_name}' ({top_chunk.document_date}, {top_chunk.page_reference}):",
+            "te": f"[లోకల్ డెమో మోడ్] '{top_chunk.document_name}' ({top_chunk.document_date}, {top_chunk.page_reference}) నుండి {metric_label} సమాచారం:",
+            "hi": f"[लोकल डेमो मोड] '{top_chunk.document_name}' ({top_chunk.document_date}, {top_chunk.page_reference}) से {metric_label} की जानकारी:",
+        }[language]
+        return f"{header}\n{matched_text}", True
 
     # Extract matching sentences across retrieved verified chunks
     query_words = {
